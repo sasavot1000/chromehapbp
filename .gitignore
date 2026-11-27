@@ -2,6 +2,7 @@ node_modules/
 dist/
 preview/
 *.zip
+!release/*.zip
 .DS_Store
 *.log
 shots/
