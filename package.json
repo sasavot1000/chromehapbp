@@ -1,0 +1,25 @@
+{
+  "name": "veil-browser-proxy",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Manifest V3 Chrome extension: subscription-based browser proxy with honest connection checks. No VPN engine, no telemetry.",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test \"tests/**/*.test.ts\"",
+    "icons": "node scripts/make-icons.mjs",
+    "preview": "npm run build && node scripts/make-preview.mjs",
+    "serve": "node scripts/serve-preview.mjs",
+    "package": "npm run build && node scripts/package.mjs",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.8",
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "jsdom": "^31.0.1",
+    "typescript": "^7.0.2"
+  }
+}

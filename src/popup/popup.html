@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Veil — Browser Proxy</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="app" id="app" data-phase="disconnected">
+      <!-- ───────────────────────── header ───────────────────────── -->
+      <header class="topbar">
+        <div class="brand">
+          <svg class="brand__mark" viewBox="0 0 24 24" aria-hidden="true">
+            <defs>
+              <linearGradient id="markGradient" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#8b7cff" />
+                <stop offset="100%" stop-color="#22d3ee" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M12 2.6 4.6 5.6v6.1c0 4.6 3.1 8.6 7.4 9.7 4.3-1.1 7.4-5.1 7.4-9.7V5.6L12 2.6Z"
+              fill="none"
+              stroke="url(#markGradient)"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+            />
+            <path d="M9 12.2l2.1 2.1 4-4.4" fill="none" stroke="url(#markGradient)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span class="brand__name">VEIL</span>
+          <span class="brand__tag">browser proxy</span>
+        </div>
+        <div class="topbar__actions">
+          <button class="icon-button" id="btn-refresh" type="button" title="Обновить состояние" aria-label="Обновить состояние">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4.5h-4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button class="icon-button" id="btn-details" type="button" title="Диагностика и настройки" aria-label="Диагностика и настройки">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 8.9 19.3a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.54 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.7 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.54 1.7 1.7 0 0 0 10 3V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.46 9V9c.12.42.4.78.78 1.01.32.19.7.29 1.08.29H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1.03Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- ─────────────────────── power stage ─────────────────────── -->
+        <section class="stage" aria-live="polite">
+          <div class="dial">
+            <div class="dial__halo" aria-hidden="true"></div>
+            <div class="dial__ring" aria-hidden="true">
+              <svg viewBox="0 0 200 200">
+                <circle class="dial__track" cx="100" cy="100" r="92" />
+                <circle class="dial__progress" cx="100" cy="100" r="92" />
+              </svg>
+            </div>
+            <button class="dial__button" id="btn-power" type="button" aria-label="Подключить">
+              <span class="dial__icon" aria-hidden="true">
+                <svg class="icon-power" viewBox="0 0 24 24">
+                  <path d="M12 3v8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+                  <path d="M6.3 6.8a8 8 0 1 0 11.4 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+                </svg>
+                <span class="dial__spinner"></span>
+              </span>
+            </button>
+          </div>
+
+          <div class="status">
+            <div class="status__row">
+              <span class="status__dot"></span>
+              <span class="status__label" id="status-label">Disconnected</span>
+            </div>
+            <p class="status__server" id="status-server">Сервер не выбран</p>
+            <p class="status__meta" id="status-meta">Браузер работает напрямую</p>
+          </div>
+
+          <div class="stage__actions">
+            <button class="button button--primary" id="btn-connect" type="button">
+              <span class="button__label">Подключить</span>
+            </button>
+            <button class="button button--ghost is-hidden" id="btn-recheck" type="button" title="Перепроверить маршрут">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4.5h-4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
+        </section>
+
+        <!-- ───────────────────────── import ───────────────────────── -->
+        <section class="panel" id="panel-import">
+          <div class="panel__head">
+            <h2 class="panel__title">Подписка</h2>
+            <span class="chip" id="import-chip">не импортирована</span>
+          </div>
+          <form class="import" id="import-form" autocomplete="off">
+            <label class="sr-only" for="subscription-url">Ссылка на подписку</label>
+            <div class="field">
+              <svg class="field__icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M10 13a5 5 0 0 0 7.07 0l1.42-1.41a5 5 0 0 0-7.07-7.08l-.8.8M14 11a5 5 0 0 0-7.07 0l-1.42 1.4a5 5 0 0 0 7.08 7.08l.79-.79" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <input
+                class="field__input"
+                id="subscription-url"
+                type="text"
+                inputmode="url"
+                spellcheck="false"
+                autocomplete="off"
+                placeholder="https://example.com/sub/TOKEN"
+                aria-describedby="import-hint"
+              />
+            </div>
+            <button class="button button--accent" id="btn-import" type="submit">
+              <span class="button__label">Import</span>
+            </button>
+          </form>
+          <p class="hint" id="import-hint">
+            Только HTTP/HTTPS/SOCKS4/SOCKS5. Ссылка хранится локально, полный URL не сохраняется и никуда не отправляется.
+          </p>
+        </section>
+
+        <!-- ───────────────────────── servers ──────────────────────── -->
+        <section class="panel panel--servers">
+          <div class="panel__head">
+            <h2 class="panel__title">Серверы <span class="count" id="server-count">0</span></h2>
+            <button class="link-button is-hidden" id="btn-clear" type="button">Очистить</button>
+          </div>
+          <ul class="server-list" id="server-list" role="listbox" aria-label="Доступные серверы"></ul>
+          <div class="empty" id="server-empty">
+            <div class="empty__art" aria-hidden="true"></div>
+            <p class="empty__title">Пока пусто</p>
+            <p class="empty__text">Вставьте ссылку подписки выше — серверы появятся здесь.</p>
+          </div>
+        </section>
+
+        <p class="disclaimer">
+          Расширение не запускает VPN. Оно направляет трафик Chrome через выбранный
+          HTTP/SOCKS-прокси и проверяет маршрут фактическим запросом.
+        </p>
+      </main>
+
+      <!-- ───────────────────────── toasts ───────────────────────── -->
+      <div class="toasts" id="toasts" aria-live="assertive"></div>
+
+      <!-- ───────────────────── details sheet ───────────────────── -->
+      <section class="sheet" id="sheet" aria-hidden="true">
+        <div class="sheet__grabber" id="sheet-grabber" aria-hidden="true"></div>
+        <div class="sheet__scroll">
+          <header class="sheet__head">
+            <h2>Диагностика</h2>
+            <button class="icon-button icon-button--sm" id="btn-close-sheet" type="button" aria-label="Закрыть">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </button>
+          </header>
+
+          <div class="card" id="card-checks">
+            <div class="card__title">Проверка подключения</div>
+            <ol class="checks" id="checks"></ol>
+            <div class="route" id="route"></div>
+          </div>
+
+          <div class="card" id="card-import">
+            <div class="card__title">Импорт</div>
+            <dl class="kv" id="import-kv"></dl>
+          </div>
+
+          <div class="card">
+            <div class="card__title">Активное подключение</div>
+            <dl class="kv" id="connection-kv"></dl>
+          </div>
+
+          <div class="card">
+            <div class="card__title">Настройки</div>
+            <label class="toggle">
+              <span>
+                <strong>Проверять внешний IP</strong>
+                <em>Один запрос к api.ipify.org — доказательство смены выхода.</em>
+              </span>
+              <input type="checkbox" id="opt-external" />
+              <i aria-hidden="true"></i>
+            </label>
+            <label class="toggle">
+              <span>
+                <strong>Хранить логин/пароль прокси</strong>
+                <em>Локально в chrome.storage.local, только для auth-прокси.</em>
+              </span>
+              <input type="checkbox" id="opt-remember" />
+              <i aria-hidden="true"></i>
+            </label>
+            <div class="field field--stack">
+              <label class="field__label" for="opt-bypass">Bypass list (через запятую)</label>
+              <input class="field__input" id="opt-bypass" type="text" spellcheck="false" />
+            </div>
+            <button class="button button--soft" id="btn-save-options" type="button">Сохранить</button>
+          </div>
+
+          <div class="card card--env">
+            <div class="card__title">Среда</div>
+            <dl class="kv" id="env-kv"></dl>
+          </div>
+
+          <button class="button button--danger" id="btn-clear-all" type="button">Удалить подписку и серверы</button>
+          <p class="sheet__fineprint">
+            Никакой телеметрии. Сетевые запросы делает только Chrome: загрузка подписки
+            и проверка маршрута. Полные URL подписок не логируются.
+          </p>
+        </div>
+      </section>
+
+      <div class="scrim" id="scrim" aria-hidden="true"></div>
+    </div>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
