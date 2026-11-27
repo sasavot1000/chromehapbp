@@ -71,6 +71,8 @@ export interface Settings {
 export interface SubscriptionFilter {
   include: string;
   exclude: string;
+  /** Origin of the subscription this filter belongs to (never the full URL). */
+  origin?: string;
 }
 
 export interface ImportMeta {
@@ -118,6 +120,7 @@ export type ErrorCode =
   | 'fetch_failed'
   | 'fetch_timeout'
   | 'fetch_too_large'
+  | 'permission_required'
   | 'unsupported_payload'
   | 'no_supported_servers'
   | 'unsupported_auth'
@@ -137,7 +140,8 @@ export interface AppState {
   importMeta: ImportMeta | null;
   connection: ConnectionState;
   notices: Notice[];
-  env: { version: string; hasProxyApi: boolean; hasHostAccess: boolean; authSupported: boolean };
+  permissions: PermissionInfo;
+  env: { version: string; hasProxyApi: boolean; authSupported: boolean };
 }
 
 export interface ImportResult {
@@ -147,7 +151,15 @@ export interface ImportResult {
   meta: ImportMeta | null;
   skipped: { total: number; unsupported: number; duplicates: number };
   warnings: string[];
-  error: { code: ErrorCode; message: string } | null;
+  error: { code: ErrorCode; message: string; origin?: string } | null;
+}
+
+/** Status of the optional host access granted for subscription imports. */
+export interface PermissionInfo {
+  /** True when every stored subscription origin is currently granted. */
+  allGranted: boolean;
+  granted: number;
+  total: number;
 }
 
 export type BgRequest =

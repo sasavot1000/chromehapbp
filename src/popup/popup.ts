@@ -48,6 +48,13 @@ const els = {
   importChip: $('import-chip'),
   importHint: $('import-hint'),
 
+  searchWrap: $('server-search-wrap'),
+  search: $<HTMLInputElement>('server-search'),
+  filters: $('filters'),
+  filterInclude: $<HTMLInputElement>('filter-include'),
+  filterExclude: $<HTMLInputElement>('filter-exclude'),
+  applyFilters: $<HTMLButtonElement>('btn-apply-filters'),
+  filtersToggle: $<HTMLButtonElement>('btn-filters'),
   serverList: $<HTMLUListElement>('server-list'),
   serverCount: $('server-count'),
   serverEmpty: $('server-empty'),
@@ -71,6 +78,7 @@ const els = {
 };
 
 let state: AppState | null = null;
+let searchQuery = '';
 let busy: 'idle' | 'importing' | 'connecting' = 'idle';
 let lastRenderedServers = '';
 
@@ -96,6 +104,7 @@ const refresh = async (): Promise<void> => {
 const applyState = (next: AppState): void => {
   const previous = state;
   state = next;
+  lastRenderedServers = '';
   render();
 
   // New notices -> toasts (each shown once).
@@ -130,16 +139,31 @@ const render = (): void => {
   const phase = connection.phase;
   els.app.dataset['phase'] = phase;
 
-  renderStatus(connection, servers);
+  renderStatus(connection, servers, settings);
   renderServers(servers, settings, connection);
   renderImportMeta(state.importMeta);
   renderSheet(connection, settings, state);
   renderControls(phase, servers.length);
 };
 
-const renderStatus = (connection: ConnectionState, servers: ProxyServer[]): void => {
-  const server = servers.find((s) => s.id === connection.serverId) ?? null;
-  els.statusLabel.textContent = PHASE_LABEL[connection.phase];
+const renderStatus = (connection: ConnectionState, servers: ProxyServer[], settings: Settings): void => {
+  const server =
+    servers.find((s) => s.id === connection.serverId) ??
+    servers.find((s) => s.id === settings.selectedServerId) ??
+    null;
+
+  // The headline must never claim more than the worker proved.
+  const label =
+    connection.phase === 'connected'
+      ? PHASE_LABEL.connected
+      : connection.phase === 'connecting'
+        ? PHASE_LABEL.connecting
+        : connection.phase === 'error'
+          ? 'Disconnected'
+          : server
+            ? PHASE_LABEL.disconnected
+            : 'No server';
+  els.statusLabel.textContent = label;
 
   if (connection.phase === 'connecting') {
     els.statusServer.textContent = server?.name ?? 'Подключение…';
@@ -195,14 +219,47 @@ const renderServers = (
   els.serverCount.textContent = String(servers.length);
   els.clear.classList.toggle('is-hidden', servers.length === 0);
 
-  const signature = `${servers.map((s) => s.id).join(',')}|${settings.selectedServerId}|${connection.phase}|${connection.serverId}`;
+  // Filters only make sense when a subscription produced the list.
+  const hasOrigin = settings.subscriptionList.some((f) => Boolean(f.origin));
+  els.filtersToggle.classList.toggle('is-hidden', !hasOrigin);
+  if (!hasOrigin) els.filters.classList.add('is-hidden');
+  if (document.activeElement !== els.filterInclude) {
+    els.filterInclude.value = settings.subscriptionList[0]?.include ?? '';
+  }
+  if (document.activeElement !== els.filterExclude) {
+    els.filterExclude.value = settings.subscriptionList[0]?.exclude ?? '';
+  }
+
+  const query = searchQuery.trim().toLowerCase();
+  const visible = query
+    ? servers.filter((server) =>
+        `${server.name} ${server.host} ${schemeLabel(server)}`.toLowerCase().includes(query),
+      )
+    : servers;
+
+  const signature = `${servers.map((s) => s.id).join(',')}|${settings.selectedServerId}|${connection.phase}|${connection.serverId}|${visible.length}|${query}`;
   if (signature === lastRenderedServers) return;
   lastRenderedServers = signature;
+
+  // Search is only useful once the list is long enough to scroll.
+  els.searchWrap.classList.toggle('is-hidden', servers.length < 8);
+  if (servers.length < 8 && searchQuery) {
+    searchQuery = '';
+    els.search.value = '';
+  }
 
   els.serverList.replaceChildren();
   els.serverEmpty.classList.toggle('is-hidden', servers.length > 0);
 
-  for (const server of servers) {
+  if (visible.length === 0 && servers.length > 0) {
+    const empty = document.createElement('li');
+    empty.className = 'server-empty-match';
+    empty.textContent = `Ничего не найдено по «${searchQuery.trim()}»`;
+    els.serverList.append(empty);
+    return;
+  }
+
+  for (const server of visible) {
     const selected = server.id === settings.selectedServerId;
     const live = connection.phase === 'connected' && connection.serverId === server.id;
 
@@ -264,7 +321,12 @@ const renderServers = (
     check.append(path);
 
     button.append(avatar, body, check);
+    button.title = `${server.name}\n${schemeLabel(server)} ${server.host}:${server.port}\nПКМ — скопировать адрес`;
     button.addEventListener('click', () => void selectServer(server.id));
+    button.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      void copyEndpoint(server);
+    });
     item.append(button);
     els.serverList.append(item);
   }
@@ -388,6 +450,7 @@ const renderImportKv = (meta: ImportMeta | null): void => {
 const renderConnectionKv = (connection: ConnectionState, settings: Settings): void => {
   els.connectionKv.replaceChildren();
   kv(els.connectionKv, 'Фаза', PHASE_LABEL[connection.phase]);
+  if (connection.error) kv(els.connectionKv, 'Код ошибки', connection.error.code, 'bad');
   if (connection.connectedAt) {
     kv(els.connectionKv, 'Подключено', new Date(connection.connectedAt).toLocaleTimeString('ru-RU'));
   }
@@ -402,10 +465,18 @@ const renderEnvKv = (appState: AppState): void => {
   kv(els.envKv, 'Версия', appState.env.version);
   kv(els.envKv, 'chrome.proxy', appState.env.hasProxyApi ? 'доступен' : 'недоступен', appState.env.hasProxyApi ? 'ok' : 'bad');
   kv(els.envKv, 'Proxy auth', appState.env.authSupported ? 'поддерживается' : 'нет', appState.env.authSupported ? 'ok' : 'bad');
+  // Defensive: the worker always sends this, but an older cached state in a
+  // half-upgraded profile must not break the panel.
+  const perm = appState.permissions ?? { allGranted: true, granted: 0, total: 0 };
   kv(
     els.envKv,
-    'Доступ к сети',
-    appState.env.hasHostAccess ? 'выдан (опционально)' : 'по запросу',
+    'Доступ к подписке',
+    perm.total === 0
+      ? 'не требуется'
+      : perm.allGranted
+        ? `выдан (${perm.total})`
+        : `нет ${perm.total - perm.granted} из ${perm.total}`,
+    perm.total === 0 || perm.allGranted ? 'ok' : 'bad',
   );
 };
 
@@ -458,21 +529,30 @@ const connectOrDisconnect = async (): Promise<void> => {
   });
 };
 
-/** Request the subscription origin before the worker tries to fetch it. */
-const ensureHostPermission = async (url: string): Promise<boolean> => {
+/**
+ * Request host access for the subscription origin before the worker fetches it.
+ * Chrome requires an armed user gesture for permissions.request(), so this must
+ * run synchronously from the submit handler (no awaits before it).
+ */
+const ensureHostPermission = async (url: string, twinOrigin?: string | null): Promise<boolean> => {
   const pattern = toOriginPattern(url);
   if (!pattern) return true; // direct server links need no fetch
 
   try {
-    const has = await chrome.permissions.contains({ origins: [pattern] });
-    if (has) return true;
+    if (await chrome.permissions.contains({ origins: [pattern] })) return true;
+    const origins = twinOrigin && twinOrigin !== pattern ? [pattern, twinOrigin] : [pattern];
+    try {
+      if (await chrome.permissions.request({ origins })) return true;
+    } catch {
+      // requesting both at once can fail on some Chrome builds; retry narrowly
+    }
     return await chrome.permissions.request({ origins: [pattern] });
   } catch {
     return false;
   }
 };
 
-const importSubscription = async (rawUrl: string): Promise<void> => {
+const importSubscription = async (rawUrl: string, skipPermission = false): Promise<void> => {
   const analysis = analyzeInput(rawUrl);
   if (analysis.kind === 'invalid') {
     markInvalid(true);
@@ -481,7 +561,7 @@ const importSubscription = async (rawUrl: string): Promise<void> => {
   }
   markInvalid(false);
 
-  if (analysis.kind === 'subscription') {
+  if (analysis.kind === 'subscription' && !skipPermission) {
     if (analysis.insecure) {
       toast({
         kind: 'warn',
@@ -489,7 +569,7 @@ const importSubscription = async (rawUrl: string): Promise<void> => {
         text: 'Подписка загружается по http. Токен подписки передаётся открыто — лучше использовать https.',
       });
     }
-    const granted = await ensureHostPermission(analysis.url);
+    const granted = await ensureHostPermission(analysis.url, analysis.twinOrigin);
     if (!granted) {
       toast({
         kind: 'warn',
@@ -508,6 +588,20 @@ const importSubscription = async (rawUrl: string): Promise<void> => {
     }
     const result: ImportResult = response.result;
     if (!result.ok) {
+      // A cross-host redirect needs one more explicit grant, then a retry.
+      if (result.error?.code === 'permission_required' && result.error.origin) {
+        const origin = result.error.origin;
+        const approved = await chrome.permissions
+          .request({ origins: [origin] })
+          .catch(() => false);
+        if (approved) {
+          toast({ kind: 'info', title: 'Домен разрешён', text: `Повторяем импорт через ${origin.replace('/*', '')}` });
+          await importSubscription(rawUrl, true);
+          return;
+        }
+        toast({ kind: 'warn', title: 'Домен не разрешён', text: result.error.message });
+        return;
+      }
       if (result.error) {
         toast({ kind: 'error', title: 'Импорт не выполнен', text: result.error.message });
       }
@@ -548,6 +642,16 @@ const markInvalid = (invalid: boolean): void => {
   field?.classList.toggle('is-invalid', invalid);
   if (invalid) els.importUrl.setAttribute('aria-invalid', 'true');
   else els.importUrl.removeAttribute('aria-invalid');
+};
+
+const copyEndpoint = async (server: ProxyServer): Promise<void> => {
+  const text = `${schemeLabel(server).toLowerCase()}://${server.host}:${server.port}`;
+  try {
+    await navigator.clipboard.writeText(text);
+    toast({ kind: 'success', title: 'Адрес скопирован', text });
+  } catch {
+    toast({ kind: 'warn', title: 'Не удалось скопировать', text });
+  }
 };
 
 /* ─────────────────────────────── toasts ─────────────────────────────── */
@@ -663,6 +767,53 @@ els.importUrl.addEventListener('paste', () => {
     els.importUrl.value = els.importUrl.value.trim();
     markInvalid(false);
   }, 0);
+});
+
+els.search.addEventListener('input', () => {
+  searchQuery = els.search.value;
+  lastRenderedServers = '';
+  if (state) render();
+});
+
+els.search.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    els.search.value = '';
+    searchQuery = '';
+    lastRenderedServers = '';
+    if (state) render();
+  }
+});
+
+els.filtersToggle.addEventListener('click', () => {
+  els.filters.classList.toggle('is-hidden');
+  const open = !els.filters.classList.contains('is-hidden');
+  els.filtersToggle.textContent = open ? 'Скрыть' : 'Фильтр';
+  if (open) els.filterInclude.focus();
+});
+
+els.applyFilters.addEventListener('click', () => {
+  void (async () => {
+    const include = els.filterInclude.value.trim();
+    const exclude = els.filterExclude.value.trim();
+    const template = state?.settings.subscriptionList[0];
+    if (!template) return;
+
+    const response = await send({
+      type: 'update_settings',
+      patch: {
+        subscriptionList: [{ ...template, include, exclude }],
+      },
+    });
+    if (response && isStateResponse(response)) {
+      applyState(response.state);
+      els.filtersToggle.textContent = 'Скрыть';
+      toast({
+        kind: 'info',
+        title: 'Фильтр сохранён',
+        text: 'Он применится при следующем Import этой подписки.',
+      });
+    }
+  })();
 });
 
 els.clear.addEventListener('click', () => {

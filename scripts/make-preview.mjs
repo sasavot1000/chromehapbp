@@ -42,7 +42,8 @@ const demo = {
     unsupportedCount: 3, dialect: 'clash-yaml', importedAt: Date.now() - 36e5, title: 'Veil Demo' },
   connection: { phase: 'disconnected', serverId: 'a1', steps: [], levelOfControl: 'controlled_by_this_extension', connectedAt: null, publicIp: null, error: null },
   notices: [],
-  env: { version: '1.0.0', hasProxyApi: true, hasHostAccess: false, authSupported: true },
+  permissions: { allGranted: false, granted: 0, total: 1 },
+  env: { version: '1.0.0', hasProxyApi: true, authSupported: true },
 };
 const scenario = new URLSearchParams(location.search).get('state') || 'disconnected';
 if (scenario === 'connected') {

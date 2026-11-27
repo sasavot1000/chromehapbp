@@ -4,23 +4,30 @@
  * Security rules implemented here:
  *  - only http/https, no credentials in URL, no localhost/private targets
  *    unless the user explicitly pasted such a link (they may self-host);
- *  - redirects are followed manually (max 3) so the token never leaks to an
- *    unrelated host;
+ *  - redirects are followed manually (max 3): same-host only. A cross-host
+ *    redirect would hand the subscription token to a host the user never
+ *    granted, so the import stops and asks for that host explicitly;
  *  - hard size limit while streaming (no OOM from a hostile server);
  *  - content type is sniffed, never trusted; "HTML" is reported as such
  *    instead of being parsed as a config;
  *  - the URL is never logged, only its origin.
  */
 
+import { decideRedirect, MAX_REDIRECTS } from '../core/redirect.ts';
 import { redactUrl, withTimeout } from '../shared/util.ts';
 
 const MAX_BYTES = 2 * 1024 * 1024;
 const TIMEOUT_MS = 15_000;
-const MAX_REDIRECTS = 3;
 
 export type FetchOutcome =
   | { ok: true; text: string; contentType: string; finalHost: string; bytes: number }
-  | { ok: false; code: 'fetch_failed' | 'fetch_timeout' | 'fetch_too_large' | 'unsupported_payload'; message: string };
+  | {
+      ok: false;
+      code: 'fetch_failed' | 'fetch_timeout' | 'fetch_too_large' | 'unsupported_payload' | 'permission_required';
+      message: string;
+      /** Origin pattern to grant, only for permission_required. */
+      origin?: string;
+    };
 
 const isHtml = (text: string, contentType: string): boolean => {
   if (/text\/(html|xml)/i.test(contentType)) return true;
@@ -40,7 +47,6 @@ export const fetchSubscription = async (urlString: string): Promise<FetchOutcome
   }
 
   const controller = new AbortController();
-  const started = Date.now();
 
   const run = async (): Promise<FetchOutcome> => {
     let current = url;
@@ -74,20 +80,19 @@ export const fetchSubscription = async (urlString: string): Promise<FetchOutcome
         if (!location) {
           return { ok: false, code: 'fetch_failed', message: `Сервер вернул редирект без адреса (${response.status})` };
         }
-        let next: URL;
-        try {
-          next = new URL(location, current);
-        } catch {
-          return { ok: false, code: 'fetch_failed', message: 'Сервер вернул некорректный редирект' };
+        const decision = decideRedirect(current, location);
+        if (decision.action === 'blocked') {
+          return { ok: false, code: 'fetch_failed', message: decision.reason };
         }
-        // Never downgrade https -> http and never leave http(s).
-        if (next.protocol !== 'http:' && next.protocol !== 'https:') {
-          return { ok: false, code: 'fetch_failed', message: 'Редирект на неподдерживаемый протокол' };
+        if (decision.action === 'needs-permission') {
+          return {
+            ok: false,
+            code: 'permission_required',
+            message: `Подписка перенаправляет на ${decision.host}. Разрешите доступ к этому домену и повторите импорт.`,
+            origin: decision.pattern,
+          };
         }
-        if (current.protocol === 'https:' && next.protocol === 'http:') {
-          return { ok: false, code: 'fetch_failed', message: 'Сервер пытается перенаправить на небезопасный http' };
-        }
-        current = next;
+        current = decision.url;
         continue;
       }
 
@@ -145,7 +150,9 @@ export const fetchSubscription = async (urlString: string): Promise<FetchOutcome
     }
     return { ok: false, code: 'fetch_failed', message: 'Не удалось загрузить подписку' };
   } finally {
-    if (Date.now() - started > TIMEOUT_MS) controller.abort();
+    // Always release the socket: the worker is long-lived and must not leak
+    // half-open subscription requests between imports.
+    controller.abort();
   }
 };
 

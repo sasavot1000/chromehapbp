@@ -15,6 +15,7 @@ import type {
   ErrorCode,
   ImportMeta,
   ImportResult,
+  PermissionInfo,
   ProxyServer,
   Settings,
   StoredServer,
@@ -81,13 +82,33 @@ const loadImportMeta = async (): Promise<ImportMeta | null> => {
     : null;
 };
 
+/** Which subscription origins are currently granted (per-origin, not <all_urls>). */
+const readPermissionInfo = async (settings: Settings): Promise<PermissionInfo> => {
+  const origins = [
+    ...new Set(
+      settings.subscriptionList
+        .map((filter) => filter.origin)
+        .filter((origin): origin is string => typeof origin === 'string' && origin.length > 0),
+    ),
+  ];
+  if (origins.length === 0) return { allGranted: true, granted: 0, total: 0 };
+
+  const checks = await Promise.all(
+    origins.map((origin) =>
+      chrome.permissions.contains({ origins: [origin] }).catch(() => false),
+    ),
+  );
+  const granted = checks.filter(Boolean).length;
+  return { allGranted: granted === origins.length, granted, total: origins.length };
+};
+
 const buildState = async (): Promise<AppState> => {
   const { settings, servers } = await loadAll();
-  const [connection, notices, importMeta, hasHostAccess] = await Promise.all([
+  const [connection, notices, importMeta, permissions] = await Promise.all([
     loadConnection(),
     readNotices(),
     loadImportMeta(),
-    chrome.permissions.contains({ origins: ['https://*/*'] }).catch(() => false),
+    readPermissionInfo(settings),
   ]);
 
   return {
@@ -96,10 +117,10 @@ const buildState = async (): Promise<AppState> => {
     importMeta,
     connection,
     notices,
+    permissions,
     env: {
       version: chrome.runtime.getManifest().version,
       hasProxyApi: hasProxyApi(),
-      hasHostAccess,
       authSupported: typeof chrome.webRequest?.onAuthRequired?.addListener === 'function',
     },
   };
@@ -264,6 +285,48 @@ const disconnectFlow = async (): Promise<void> => {
   }
 };
 
+/**
+ * Bring Chrome's proxy in line with the *user's intent*, not with whatever a
+ * previous session left behind. Called on startup and after settings changes.
+ *
+ *  - intent on + server present  -> connect (verified; rolls back on failure)
+ *  - intent off                  -> clear, so no stale proxy survives a restart
+ */
+const reconcile = async (reason: 'startup' | 'settings'): Promise<void> => {
+  const { settings, servers } = await loadAll();
+  const server = pickServer(settings, servers);
+
+  if (!settings.desiredConnected || !server) {
+    if (settings.desiredConnected && !server) {
+      await saveSettings({ ...settings, desiredConnected: false });
+      await pushNotice({
+        kind: 'warn',
+        title: 'Сервер не найден',
+        text: 'Сохранённый сервер отсутствует. Импортируйте подписку заново.',
+      });
+    }
+    await restoreSystem().catch(() => undefined);
+    setActiveCredentials(null, null);
+    await persistConnection({ ...EMPTY_CONNECTION });
+    return;
+  }
+
+  if (server.unsupportedAuth) {
+    await saveSettings({ ...settings, desiredConnected: false });
+    await restoreSystem().catch(() => undefined);
+    await persistConnection(
+      failure(
+        { ...EMPTY_CONNECTION, serverId: server.id },
+        'unsupported_auth',
+        'Выбранный сервер требует авторизации SOCKS5, которую Chrome не поддерживает.',
+      ),
+    );
+    return;
+  }
+
+  await connectFlow(reason === 'startup' ? 'restore' : 'user');
+};
+
 /** Make the in-memory credential cache match storage after a worker wake-up. */
 const rehydrate = async (): Promise<void> => {
   const { settings, servers } = await loadAll();
@@ -377,6 +440,18 @@ const handleMessage = async (message: BgRequest): Promise<BgResponse> => {
       const merged = applyPatch(settings, message.patch);
       await saveSettings(merged);
 
+      // Host access revoked in chrome://extensions: stop lying about "connected".
+      if (message.patch.subscriptionList !== undefined) {
+        const info = await readPermissionInfo(merged);
+        if (!info.allGranted) {
+          await pushNotice({
+            kind: 'warn',
+            title: 'Доступ к подписке отозван',
+            text: 'Chrome больше не даёт доступ к домену подписки. Проверьте «Доступ к подписке» в диагностике.',
+          });
+        }
+      }
+
       if (message.patch.rememberProxyAuth !== undefined) {
         // Moving the credential map between local and session storage.
         await saveServers(servers, merged.rememberProxyAuth);
@@ -387,10 +462,16 @@ const handleMessage = async (message: BgRequest): Promise<BgResponse> => {
         setActiveCredentials(server?.auth ?? null, server);
       }
 
-      const bypassChanged =
-        JSON.stringify(merged.bypassList) !== JSON.stringify(settings.bypassList);
-      if (bypassChanged && merged.desiredConnected) {
-        await connectFlow('user');
+      // Re-apply when the routing target or its bypass list changed while the
+      // user expects to be connected (otherwise Chrome keeps the old config).
+      const bypassChanged = JSON.stringify(merged.bypassList) !== JSON.stringify(settings.bypassList);
+      const targetChanged = merged.selectedServerId !== settings.selectedServerId;
+      const intentChanged = merged.desiredConnected !== settings.desiredConnected;
+      if (merged.desiredConnected && (bypassChanged || targetChanged || intentChanged)) {
+        await reconcile('settings');
+      } else if (!merged.desiredConnected && intentChanged) {
+        await restoreSystem().catch(() => undefined);
+        await persistConnection({ ...EMPTY_CONNECTION });
       }
       return { type: 'state', state: await buildState() };
     }
@@ -455,10 +536,19 @@ const handleImport = async (url: string): Promise<ImportResult> => {
   }));
 
   await saveServers(stored, settings.rememberProxyAuth);
-  const nextSettings: Settings = {
-    ...outcome.nextSettings,
-    subscriptionList: outcome.nextSettings.subscriptionList,
-  };
+
+  // Remember *which origin* the servers came from so the UI can show whether
+  // access is still granted. The full URL is never persisted.
+  const originPattern =
+    !isDirect && outcome.result.meta
+      ? `${outcome.result.meta.origin.replace(/\/+$/, '')}/*`
+      : null;
+  const existing = settings.subscriptionList.filter((f) => f.origin !== originPattern);
+  const subscriptionList = originPattern
+    ? [...existing.slice(0, 19), { include: '', exclude: '', origin: originPattern }]
+    : existing;
+
+  const nextSettings: Settings = { ...outcome.nextSettings, subscriptionList };
   await saveSettings(nextSettings);
   await chrome.storage.local.set({ [META_KEY]: isDirect ? null : outcome.result.meta });
 
@@ -468,6 +558,16 @@ const handleImport = async (url: string): Promise<ImportResult> => {
       title: 'Подписка импортирована',
       text: `${outcome.result.servers.length} серверов · формат ${outcome.result.meta?.dialect ?? 'unknown'}`,
     });
+  }
+
+  // If the user was connected, re-establish on the freshly imported server:
+  // the old endpoint may no longer exist, and staying on a stale server while
+  // the UI shows a new one would be a lie.
+  if (nextSettings.desiredConnected) {
+    const previous = await loadConnection();
+    if (previous.phase === 'connected' || previous.phase === 'connecting') {
+      await reconcile('settings');
+    }
   }
   return outcome.result;
 };
@@ -502,6 +602,7 @@ const applyPatch = (settings: Settings, patch: Partial<Settings>): Settings => (
     ? patch.subscriptionList.slice(0, 20).map((f) => ({
         include: String(f.include ?? '').slice(0, 500),
         exclude: String(f.exclude ?? '').slice(0, 500),
+        ...(f.origin ? { origin: String(f.origin).slice(0, 200) } : {}),
       }))
     : settings.subscriptionList,
 });
@@ -538,16 +639,7 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.runtime.onStartup.addListener(() => {
   void (async () => {
     await rehydrate();
-    const { settings } = await loadAll();
-
-    if (!settings.desiredConnected) {
-      // The browser may keep a stale extension proxy setting across restarts;
-      // make sure we are not silently routing traffic.
-      await restoreSystem().catch(() => undefined);
-      await persistConnection({ ...EMPTY_CONNECTION });
-      return;
-    }
-    await connectFlow('restore');
+    await reconcile('startup');
   })();
 });
 

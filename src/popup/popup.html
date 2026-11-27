@@ -117,7 +117,22 @@
         <section class="panel panel--servers">
           <div class="panel__head">
             <h2 class="panel__title">Серверы <span class="count" id="server-count">0</span></h2>
-            <button class="link-button is-hidden" id="btn-clear" type="button">Очистить</button>
+            <div class="panel__tools">
+              <button class="link-button is-hidden" id="btn-filters" type="button">Фильтр</button>
+              <button class="link-button is-hidden" id="btn-clear" type="button">Очистить</button>
+            </div>
+          </div>
+          <div class="server-search is-hidden" id="server-search-wrap">
+            <svg class="field__icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.7"/>
+              <path d="m20 20-3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+            <input class="field__input field__input--sm" id="server-search" type="text" placeholder="Поиск сервера — страна, город, хост" spellcheck="false" autocomplete="off" />
+          </div>
+          <div class="filters is-hidden" id="filters">
+            <input class="field__input field__input--sm" id="filter-include" type="text" placeholder="Оставить: NL, DE, FI" spellcheck="false" />
+            <input class="field__input field__input--sm" id="filter-exclude" type="text" placeholder="Исключить: US, ads" spellcheck="false" />
+            <button class="button button--soft button--sm" id="btn-apply-filters" type="button">Применить</button>
           </div>
           <ul class="server-list" id="server-list" role="listbox" aria-label="Доступные серверы"></ul>
           <div class="empty" id="server-empty">

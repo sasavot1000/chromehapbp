@@ -88,7 +88,8 @@ const baseState = (overrides: Record<string, unknown> = {}) => ({
     error: null,
   },
   notices: [],
-  env: { version: '1.0.0', hasProxyApi: true, hasHostAccess: false, authSupported: true },
+  permissions: { allGranted: true, granted: 1, total: 1 },
+  env: { version: '1.0.0', hasProxyApi: true, authSupported: true },
   ...overrides,
 });
 
@@ -212,6 +213,38 @@ test('empty subscription shows the empty state and disables connect', async () =
   assert.equal(doc.querySelectorAll('.server').length, 0);
   assert.equal(doc.getElementById('server-empty')?.classList.contains('is-hidden'), false);
   assert.equal(doc.getElementById('import-chip')?.textContent, 'не импортирована');
+});
+
+test('long server lists get a search field that filters rows', async () => {
+  const many = Array.from({ length: 12 }, (_, i) => ({
+    id: `s${i}`,
+    name: i % 2 === 0 ? `🇳🇱 NL ${i}` : `🇩🇪 DE ${i}`,
+    group: null,
+    scheme: 'socks5',
+    host: `n${i}.example.net`,
+    port: 1080,
+    source: 'socks5',
+    hasInlineAuth: false,
+    unsupportedAuth: false,
+  }));
+  const dom = await mount(baseState({ servers: many }));
+  const doc = dom.window.document;
+  assert.equal(doc.getElementById('server-search-wrap')?.classList.contains('is-hidden'), false);
+
+  const search = doc.getElementById('server-search') as HTMLInputElement;
+  search.value = 'DE';
+  search.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  const rows = [...doc.querySelectorAll('.server__name')].map((el) => el.textContent);
+  assert.equal(rows.length, 6);
+  assert.ok(rows.every((name) => name?.includes('DE')));
+});
+
+test('short server lists hide the search field', async () => {
+  const dom = await mount(baseState());
+  const doc = dom.window.document;
+  assert.equal(doc.getElementById('server-search-wrap')?.classList.contains('is-hidden'), true);
 });
 
 test('diagnostics sheet is populated once opened', async () => {

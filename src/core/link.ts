@@ -10,7 +10,14 @@
 import { parseProxyUri } from './uri.ts';
 
 export type InputClass =
-  | { kind: 'subscription'; url: string; insecure: boolean; hint: string }
+  | {
+      kind: 'subscription';
+      url: string;
+      insecure: boolean;
+      hint: string;
+      /** Subscription providers often redirect; we ask for the www twin too. */
+      twinOrigin: string | null;
+    }
   | { kind: 'server'; url: string; hint: string }
   | { kind: 'invalid'; reason: string };
 
@@ -91,11 +98,29 @@ export const analyzeInput = (raw: string): InputClass => {
     kind: 'subscription',
     url: text,
     insecure,
+    twinOrigin: wwwTwin(url),
     hint: looksLikeSubscription
       ? 'Похоже на ссылку подписки'
       : 'Ссылка будет загружена и проверена как подписка',
   };
 };
+
+/**
+ * `https://example.com` <-> `https://www.example.com`.
+ * Providers redirect between the two constantly; asking for both once avoids a
+ * second permission prompt.
+ */
+const wwwTwin = (url: URL): string | null => {
+  const host = url.hostname;
+  if (host.startsWith('www.')) {
+    return host.length > 4 ? `${url.protocol}//${host.slice(4)}/*` : null;
+  }
+  if (!host.includes('.') || /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(':')) return null;
+  return `${url.protocol}//www.${host}/*`;
+};
+
+/** Origin pattern for a URL's host, used in permission requests and checks. */
+export const originPatternOf = (rawUrl: string): string | null => toOriginPattern(rawUrl);
 
 /** Origin match pattern for chrome.permissions.request(). */
 export const toOriginPattern = (rawUrl: string): string | null => {

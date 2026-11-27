@@ -765,6 +765,58 @@ button {
   color: #ffd591;
 }
 
+.panel__tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.server-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-bottom: 6px;
+  animation: row-in 0.24s var(--ease) both;
+}
+
+.server-search .field__icon {
+  left: 10px;
+  width: 13px;
+  height: 13px;
+}
+
+.server-search .field__input {
+  padding-left: 30px;
+}
+
+.server-empty-match {
+  padding: 14px 6px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.filters {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0 10px;
+  animation: row-in 0.24s var(--ease) both;
+}
+
+.field__input--sm {
+  height: 34px;
+  font-size: 11.5px;
+  border-radius: 10px;
+  padding-left: 10px;
+}
+
+.button--sm {
+  height: 32px;
+  font-size: 11.5px;
+  border-radius: 10px;
+}
+
 .link-button {
   font-size: 11px;
   color: var(--text-faint);

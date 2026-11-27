@@ -82,10 +82,14 @@ const normalizeFilters = (raw: unknown): SubscriptionFilter[] => {
   return raw
     .slice(0, 20)
     .filter(isObject)
-    .map((f) => ({
-      include: String(f['include'] ?? '').slice(0, 500),
-      exclude: String(f['exclude'] ?? '').slice(0, 500),
-    }));
+    .map((f) => {
+      const origin = asString(f['origin']);
+      return {
+        include: String(f['include'] ?? '').slice(0, 500),
+        exclude: String(f['exclude'] ?? '').slice(0, 500),
+        ...(origin && /^https?:\/\/[a-zA-Z0-9.-]+\/\*$/.test(origin) ? { origin } : {}),
+      };
+    });
 };
 
 export const normalizeSettings = (raw: unknown): Settings => {

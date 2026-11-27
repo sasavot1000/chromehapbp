@@ -5,7 +5,15 @@
  * found, the previous server list is kept intact and a precise error is shown.
  */
 
-import type { ImportMeta, ImportResult, ProxyServer, Settings, StoredServer, SubscriptionFilter } from '../shared/types.ts';
+import type {
+  ErrorCode,
+  ImportMeta,
+  ImportResult,
+  ProxyServer,
+  Settings,
+  StoredServer,
+  SubscriptionFilter,
+} from '../shared/types.ts';
 import { applyFilters } from '../core/filters.ts';
 import { detectAndParse } from '../core/dialects/index.ts';
 import { plural, sha256Hex, utf8ToBase64Url } from '../shared/util.ts';
@@ -23,8 +31,9 @@ export interface ImportOutcome {
 
 const fail = (
   message: string,
-  code: ImportResult['error'] extends infer E ? (E extends { code: infer C } ? C : never) : never,
+  code: ErrorCode,
   warnings: string[] = [],
+  origin?: string,
 ): ImportOutcome => ({
   result: {
     ok: false,
@@ -33,7 +42,7 @@ const fail = (
     meta: null,
     skipped: { total: 0, unsupported: 0, duplicates: 0 },
     warnings,
-    error: { code, message },
+    error: { code, message, ...(origin ? { origin } : {}) },
   },
   nextSettings: null,
   internalServers: [],
@@ -144,7 +153,7 @@ export const importFromUrl = async (
 
   const fetched = await fetchSubscription(url);
   if (!fetched.ok) {
-    return fail(fetched.message, fetched.code);
+    return fail(fetched.message, fetched.code, [], fetched.origin);
   }
 
   const path = parsed.pathname;
@@ -158,12 +167,6 @@ export const importFromUrl = async (
     fingerprint,
   });
 
-  if (outcome.result.ok && outcome.nextSettings) {
-    outcome.nextSettings.subscriptionList = [
-      ...filters.slice(0, 19),
-      { include: '', exclude: '' },
-    ];
-  }
   return outcome;
 };
 
